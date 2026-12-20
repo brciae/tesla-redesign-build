@@ -220,7 +220,7 @@ final class AppModel: ObservableObject {
         if FileManager.default.fileExists(atPath: recordFile.path) {
             let lockedReadable = ((try? FileManager.default.attributesOfItem(atPath: recordFile.path)[.protectionKey]) as? FileProtectionType) == .completeUntilFirstUserAuthentication
             if UIApplication.shared.isProtectedDataAvailable || lockedReadable {
-                do { try preserveRecordsBeforeRecovery(); _ = try runtime.call("loadLive", ["state": decodeJSON(String(contentsOf: recordFile, encoding: .utf8)), "resume": true]) }
+                do { try loadStoredRecords() }
                 catch { recoveryLock = true; errorMessage = "저장 자료를 불러오지 못해 원본 보호 중. 초기화·복원 전 기록 메뉴에서 복구용 저장 원본 공유 필요. \(error.localizedDescription)" }
             } else {
                 protectedLoadPending = true; recoveryLock = true
@@ -664,8 +664,7 @@ final class AppModel: ObservableObject {
     private func loadProtectedRecordsIfNeeded() {
         guard protectedLoadPending, UIApplication.shared.isProtectedDataAvailable else { return }
         do {
-            try preserveRecordsBeforeRecovery()
-            _ = try runtime.call("loadLive", ["state": decodeJSON(String(contentsOf: recordFile, encoding: .utf8)), "resume": true])
+            try loadStoredRecords()
             protectedLoadPending = false; recoveryLock = false; storageStatus = nil
             refresh(detailed: true, replacingHistory: true); resume()
         } catch {
@@ -969,22 +968,42 @@ final class AppModel: ObservableObject {
         }
     }
     // Preserve bytes before the compatibility repair can resume normal saves.
-    // Fail closed if the original cannot be copied; never replace this snapshot.
+    // An existing snapshot is never replaced.
+    /// v1.85: one snapshot per build, taken before that build first reads the store.
+    private var recoverySnapshot: URL {
+        let build = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String).flatMap { $0.allSatisfy(\.isNumber) ? $0 : nil } ?? "unknown"
+        return folder.appendingPathComponent("recovery-before-build\(build).json")
+    }
     private func preserveRecordsBeforeRecovery() throws {
-        let snapshot = folder.appendingPathComponent("recovery-before-build181.json")
-        try RecordRecoverySafety.preserve(source: recordFile, snapshot: snapshot)
+        try RecordRecoverySafety.preserve(source: recordFile, snapshot: recoverySnapshot)
+    }
+    /// v1.85: a row that fails validation is repaired or quarantined by the engine (kept in the file,
+    /// excluded from statistics) instead of locking every record. A failed snapshot is reported but
+    /// no longer blocks loading, because loading never rewrites the original file by itself.
+    private func loadStoredRecords() throws {
+        var snapshotFailed = false
+        do { try preserveRecordsBeforeRecovery() } catch { snapshotFailed = true }
+        let view = try runtime.call("loadLive", ["state": decodeJSON(String(contentsOf: recordFile, encoding: .utf8)), "resume": true]) as? Object ?? [:]
+        let report = view.object("loadReport")
+        let held = Int(report.number("quarantined") ?? 0), repaired = Int(report.number("repaired") ?? 0)
+        var notes: [String] = []
+        if repaired > 0 { notes.append("충전 기록 \(repaired)건의 시작 잔량이 종료보다 높아 시작 잔량을 미확인으로 바꿨습니다. 원래 값은 기록 안에 남겨 두었습니다.") }
+        if held > 0 { notes.append("형식이 맞지 않는 기록 \(held)건은 지우지 않고 따로 보관했으며 통계에서만 뺐습니다. 나머지 기록은 정상으로 불러왔습니다.") }
+        if snapshotFailed, !notes.isEmpty { notes.append("불러오기 전 원본 사본은 만들지 못했습니다.") }
+        if !notes.isEmpty { errorMessage = notes.joined(separator: " ") }
     }
     func exportRecoveryOriginal() {
         guard !demo else { errorMessage = "예시 자료는 복구용으로 내보내지 않음"; return }
         do {
-            let snapshot = folder.appendingPathComponent("recovery-before-build181.json")
-            let source = FileManager.default.fileExists(atPath: snapshot.path) ? snapshot : recordFile
+            // v1.85: share the current store first; the per-build snapshot is only a fallback.
+            let snapshot = recoverySnapshot
+            let source = FileManager.default.fileExists(atPath: recordFile.path) ? recordFile : snapshot
             let exports = folder.appendingPathComponent("Exports", isDirectory: true)
             try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: true)
             var version = 1
             var destination: URL
             repeat {
-                destination = exports.appendingPathComponent("Recovery-YL Companion 저장 원본 v" + String(format: "%02d", version) + " Review (20261101).json")
+                destination = exports.appendingPathComponent("Recovery-YL Companion 저장 원본 v" + String(format: "%02d", version) + ".json")
                 version += 1
             } while FileManager.default.fileExists(atPath: destination.path)
             // No decode, JS export or validation: even an unreadable database is shareable.

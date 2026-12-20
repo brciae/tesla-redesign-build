@@ -26,7 +26,7 @@
     if(!num(c.observedStartSOC,0,100)){c.observedStartSOC=g.soc;c.observedStartAddedKWh=g.addedKWh;c.observedStartTelemetryAt=at;}
     if(!num(c.observedEndTelemetryAt,at+1,1e14)){c.observedEndSOC=g.soc;c.observedEndAddedKWh=g.addedKWh;c.observedEndTelemetryAt=at;}
   }
-  function initial(){return {schema:1,settings:{name:'Model Y',model:'Model Y L',vin:'',reserveSOC:20,dailyLimit:null,tariff:null,plannedKm:null},batteryBaseline:null,batteryObservations:[],fullChargeRangeObservations:[],groups:{},trips:[],charges:[],maintenance:[],parkingNotes:[],parkingPeriods:[],tires:[],activeTrip:null,activeCharge:null,lastPark:null,navSent:null,weather:null,lastBrief:'차량에 연결하면 최신 상태를 안내함.'};}
+  function initial(){return {schema:1,settings:{name:'Model Y',model:'Model Y L',vin:'',reserveSOC:20,dailyLimit:null,tariff:null,plannedKm:null},batteryBaseline:null,batteryObservations:[],fullChargeRangeObservations:[],groups:{},trips:[],charges:[],maintenance:[],parkingNotes:[],parkingPeriods:[],tires:[],activeTrip:null,activeCharge:null,lastPark:null,navSent:null,weather:null,lastBrief:'차량에 연결하면 최신 상태를 안내함.',quarantinedRecords:[]};}
   // Two parking records describe the same spot when they are within ~35 m.
   function nearby(a,b,r=35){
     if(!validCoordinates(a?.latitude,a?.longitude)||!validCoordinates(b?.latitude,b?.longitude))return false;
@@ -350,26 +350,45 @@
     for(const name of ['trips','charges','maintenance','parkingNotes','parkingPeriods','tires'])checkIds(s[name],name);
     if(typeof s.settings.vin!=='string'||(s.settings.vin&&!/^[A-HJ-NPR-Z0-9]{17}$/.test(s.settings.vin)))throw Error('백업 VIN 오류');
     if(!num(s.settings.reserveSOC,0,80)||!optional(s.settings.assumedCapacityKWh,20,200)||!optional(s.settings.dailyLimit,1,100)||!optional(s.settings.tariff,0,10000)||!optional(s.settings.plannedKm,0,3000))throw Error('백업 설정 수치 오류');
-    for(const t of s.trips){if(!num(t.start,0,1e14)||!num(t.end,t.start,1e14)||!optional(t.distanceKm,0,100000)||!optional(t.startSOC,0,100)||!optional(t.endSOC,0,100)||!optional(t.observedMotorUsedKWh,0,1e5)||!optional(t.observedMotorRecoveredKWh,0,1e5)||!optional(t.observedMotorNetKWh,-1e5,1e5)||!optional(t.observedMotorDistanceKm,0,100000)||!optional(t.observedMotorWhPerKm,-1e6,1e6))throw Error('운행 기록 수치 오류');}
-    if(s.batteryObservations!=null&&(!Array.isArray(s.batteryObservations)||s.batteryObservations.length>10000||s.batteryObservations.some(p=>p.method!=='bmsNominal'||!num(p.at,0,1e14)||!num(p.value,20,200))))throw Error('배터리 관측 기록 오류');
-    if(s.fullChargeRangeObservations!=null&&(!Array.isArray(s.fullChargeRangeObservations)||s.fullChargeRangeObservations.length>10000||s.fullChargeRangeObservations.some(p=>p.method!=='fullRatedRange'||!num(p.at,0,1e14)||!num(p.value,100,1200))))throw Error('완충 거리 관측 기록 오류');
+    // v1.85: one malformed row must never lock every record. A row that cannot be repaired is moved,
+    // unchanged, to quarantinedRecords (saved with the store, excluded from statistics), never deleted.
+    const report={quarantined:0,repaired:0,reasons:[]},quarantine=Array.isArray(s.quarantinedRecords)?s.quarantinedRecords.filter(q=>q&&typeof q==='object').slice(-10000):[];
+    const hold=(kind,row,reason)=>{if(quarantine.length>=10000)throw Error('격리 기록 10,000건 한도. 원본을 유지함.');quarantine.push({kind,reason:String(reason).slice(0,200),at:Date.now(),row:JSON.parse(JSON.stringify(row??null))});report.quarantined++;if(!report.reasons.includes(reason))report.reasons.push(reason);};
+    const screen=(kind,list,check)=>{if(!Array.isArray(list))return list;return list.filter(row=>{try{check(row);return true;}catch(e){hold(kind,row,e.message||String(e));return false;}});};
+    s.trips=screen('trips',s.trips,t=>{if(!num(t.start,0,1e14)||!num(t.end,t.start,1e14)||!optional(t.distanceKm,0,100000)||!optional(t.startSOC,0,100)||!optional(t.endSOC,0,100)||!optional(t.observedMotorUsedKWh,0,1e5)||!optional(t.observedMotorRecoveredKWh,0,1e5)||!optional(t.observedMotorNetKWh,-1e5,1e5)||!optional(t.observedMotorDistanceKm,0,100000)||!optional(t.observedMotorWhPerKm,-1e6,1e6))throw Error('운행 기록 수치 오류');});
+    if(s.batteryObservations!=null&&(!Array.isArray(s.batteryObservations)||s.batteryObservations.length>10000))throw Error('배터리 관측 기록 오류');
+    s.batteryObservations=screen('batteryObservations',s.batteryObservations,p=>{if(!p||p.method!=='bmsNominal'||!num(p.at,0,1e14)||!num(p.value,20,200))throw Error('배터리 관측 기록 오류');});
+    if(s.fullChargeRangeObservations!=null&&(!Array.isArray(s.fullChargeRangeObservations)||s.fullChargeRangeObservations.length>10000))throw Error('완충 거리 관측 기록 오류');
+    s.fullChargeRangeObservations=screen('fullChargeRangeObservations',s.fullChargeRangeObservations,p=>{if(!p||p.method!=='fullRatedRange'||!num(p.at,0,1e14)||!num(p.value,100,1200))throw Error('완충 거리 관측 기록 오류');});
     validateRates(s.settings);
-    for(const c of s.charges)validateCharge(c);
-    for(const g of Object.values(s.groups)){if(!g||!num(g.at,0,1e14))throw Error('상태 수신시각 오류');}
-    for(const t of s.tires){if(!num(t.at,0,1e14)||!Array.isArray(t.values)||t.values.length!==4||t.values.some(v=>!optional(v,0,8)))throw Error('타이어 기록 오류');}
-    for(const m of s.maintenance){if(!num(m.at,0,1e14)||!optional(m.odometerKm,0,10000000)||!optional(m.nextKm,0,10000000)||!optional(m.cost,0,100000000))throw Error('정비 기록 오류');}
-    for(const p of s.parkingNotes){if(!optional(p.visits,1,100000)||!num(p.at,0,1e14)||!optional(p.latitude,-90,90)||!optional(p.longitude,-180,180)||typeof p.note!=='string'||typeof p.photoName!=='string'||(p.photoName&&!/^[A-Za-z0-9-]+\.(jpg|png)$/.test(p.photoName)))throw Error('주차 메모 형식 오류');}
-    for(const p of s.parkingPeriods){if(!num(p.start,0,1e14)||!num(p.end,p.start,1e14)||!optional(p.deltaSOC,-100,100))throw Error('주차 기간 오류');}
+    s.charges=screen('charges',s.charges,c=>{if(repairChargeSOCOrder(c))report.repaired++;validateCharge(c);});
+    // Groups are only the latest live snapshot, not history: a bad one is dropped and re-read from the car.
+    for(const [k,g] of Object.entries(s.groups)){if(!g||!num(g.at,0,1e14))delete s.groups[k];}
+    s.tires=screen('tires',s.tires,t=>{if(!num(t.at,0,1e14)||!Array.isArray(t.values)||t.values.length!==4||t.values.some(v=>!optional(v,0,8)))throw Error('타이어 기록 오류');});
+    s.maintenance=screen('maintenance',s.maintenance,m=>{if(!num(m.at,0,1e14)||!optional(m.odometerKm,0,10000000)||!optional(m.nextKm,0,10000000)||!optional(m.cost,0,100000000))throw Error('정비 기록 오류');});
+    s.parkingNotes=screen('parkingNotes',s.parkingNotes,p=>{if(!optional(p.visits,1,100000)||!num(p.at,0,1e14)||!optional(p.latitude,-90,90)||!optional(p.longitude,-180,180)||typeof p.note!=='string'||typeof p.photoName!=='string'||(p.photoName&&!/^[A-Za-z0-9-]+\.(jpg|png)$/.test(p.photoName)))throw Error('주차 메모 형식 오류');});
+    s.parkingPeriods=screen('parkingPeriods',s.parkingPeriods,p=>{if(!num(p.start,0,1e14)||!num(p.end,p.start,1e14)||!optional(p.deltaSOC,-100,100))throw Error('주차 기간 오류');});
     // Copy only known top-level keys. Never restore running sessions or an active route.
     const clean=initial();for(const k of Object.keys(clean))if(k in s)clean[k]=JSON.parse(JSON.stringify(s[k]));
-    if(s.batteryBaseline){const b=s.batteryBaseline;if(!num(b.at,0,1e14)||b.healthPercent!==100||b.source!=='assumedNew'||!optional(b.capacityKWh,20,200))throw Error('배터리 기준 형식 오류');clean.batteryBaseline={at:b.at,healthPercent:100,source:'assumedNew',capacityKWh:b.capacityKWh??null,referenceIds:[]};}
-    if(s.activeTrip){const t=s.activeTrip;if(typeof t.id!=='string'||!t.id)t.id=id();if(typeof t.id!=='string'||!num(t.start,0,1e14)||!num(t.lastAt,t.start,1e14)||!optional(t.startSOC,0,100)||!optional(t.lastSOC,0,100)||!num(t.distanceKm,0,100000))throw Error('진행 중 운행 기록 오류');const resume=opts.resumeActive===true&&Date.now()-t.lastAt<=1800000&&num(t.lastOdo,0,1e7);if(resume)clean.activeTrip={...JSON.parse(JSON.stringify(t)),resumed:true,lastPowerKW:null,parkAt:t.parkAt??null,points:Array.isArray(t.points)?t.points.slice(-2000):[]};else if(!clean.trips.some(x=>x.id===t.id))append(clean.trips,{id:t.id,start:t.start,end:t.lastAt,startSOC:t.startSOC??null,endSOC:t.lastSOC??null,distanceKm:t.distanceKm,missing:true,points:Array.isArray(t.points)?t.points:[],routeSampled:t.routeSampled===true,routeIncomplete:true,observedPointCount:t.observedPointCount,startOdo:t.startOdo,endOdo:t.lastOdo,recovered:true});}
+    if(s.batteryBaseline&&(!num(s.batteryBaseline.at,0,1e14)||s.batteryBaseline.healthPercent!==100||s.batteryBaseline.source!=='assumedNew'||!optional(s.batteryBaseline.capacityKWh,20,200))){hold('batteryBaseline',s.batteryBaseline,'배터리 기준 형식 오류');clean.batteryBaseline=null;s.batteryBaseline=null;}
+    if(s.batteryBaseline){const b=s.batteryBaseline;clean.batteryBaseline={at:b.at,healthPercent:100,source:'assumedNew',capacityKWh:b.capacityKWh??null,referenceIds:[]};}
+    if(s.activeTrip&&(typeof s.activeTrip!=='object'||!num(s.activeTrip.start,0,1e14)||!num(s.activeTrip.lastAt,s.activeTrip.start,1e14)||!optional(s.activeTrip.startSOC,0,100)||!optional(s.activeTrip.lastSOC,0,100)||!num(s.activeTrip.distanceKm,0,100000))){hold('activeTrip',s.activeTrip,'진행 중 운행 기록 오류');s.activeTrip=null;}
+    if(s.activeTrip){const t=s.activeTrip;if(typeof t.id!=='string'||!t.id)t.id=id();const resume=opts.resumeActive===true&&Date.now()-t.lastAt<=1800000&&num(t.lastOdo,0,1e7);if(resume)clean.activeTrip={...JSON.parse(JSON.stringify(t)),resumed:true,lastPowerKW:null,parkAt:t.parkAt??null,points:Array.isArray(t.points)?t.points.slice(-2000):[]};else if(!clean.trips.some(x=>x.id===t.id))append(clean.trips,{id:t.id,start:t.start,end:t.lastAt,startSOC:t.startSOC??null,endSOC:t.lastSOC??null,distanceKm:t.distanceKm,missing:true,points:Array.isArray(t.points)?t.points:[],routeSampled:t.routeSampled===true,routeIncomplete:true,observedPointCount:t.observedPointCount,startOdo:t.startOdo,endOdo:t.lastOdo,recovered:true});}
     let resumedCharge=null;
-    if(s.activeCharge){const c={...s.activeCharge,complete:false,storedKWh:null,supplyKWh:null,cost:null};validateCharge(c);if(typeof c.id!=='string'||!c.id)c.id=id();const age=Date.now()-(c.lastAt??c.at);if(opts.resumeActive===true&&age>=0&&age<=48*3600000){clean.activeCharge={...c,resumed:true};resumedCharge=clean.activeCharge;}else if(!clean.charges.some(x=>x.id===c.id))append(clean.charges,{...c,end:c.lastAt??c.at,source:c.source??'차량 복구',partial:true});}
+    if(s.activeCharge){const c={...s.activeCharge,complete:false,storedKWh:null,supplyKWh:null,cost:null};if(repairChargeSOCOrder(c))report.repaired++;try{validateCharge(c);}catch(e){hold('activeCharge',s.activeCharge,e.message||String(e));s.activeCharge=null;}}
+    if(s.activeCharge){const c={...s.activeCharge,complete:false,storedKWh:null,supplyKWh:null,cost:null};repairChargeSOCOrder(c);if(typeof c.id!=='string'||!c.id)c.id=id();const age=Date.now()-(c.lastAt??c.at);if(opts.resumeActive===true&&age>=0&&age<=48*3600000){clean.activeCharge={...c,resumed:true};resumedCharge=clean.activeCharge;}else if(!clean.charges.some(x=>x.id===c.id))append(clean.charges,{...c,end:c.lastAt??c.at,source:c.source??'차량 복구',partial:true});}
     // v30: a trip interrupted by an app restart within 30 min continues (odometer continuity is re-checked on the next sample).
     if(!(opts.resumeActive===true&&clean.activeTrip&&s.activeTrip&&clean.activeTrip.id===s.activeTrip.id))clean.activeTrip=null;
     clean.activeCharge=resumedCharge;clean.navSent=null;clean.weather=null;
+    clean.quarantinedRecords=quarantine;
+    Object.defineProperty(clean,'loadReport',{value:report,enumerable:false});
     return clean;
+  }
+  // v1.85: a charging sample can read lower than the SOC sampled just before plug-in (BMS rounding,
+  // BLE vs Fleet fields). Such a start was never a measured start of this session: keep it aside.
+  function repairChargeSOCOrder(c){
+    if(!c||typeof c!=='object'||!num(c.startSOC,0,100)||!num(c.endSOC,0,100)||c.endSOC>=c.startSOC)return false;
+    c.startSOCConflict=c.startSOC;c.startSOC=null;c.startSOCObserved=false;c.startSOCEstimated=false;c.socOrderRepaired=true;return true;
   }
   function validateCharge(c){
     for(const key of ['memberPricing','roamingPricing'])if(c[key]!=null&&typeof c[key]!=='boolean')throw Error('충전 회원·로밍 조건 오류');
@@ -444,7 +463,7 @@
   class Engine{
     constructor(){this.state=initial();this.lastDrive=null;this.lastCharge=null;this.lastTireAt=0;this.parked=false;this.parkTransition=null;this.observed={};this.ensureBatteryBaseline(Date.now());}
     ensureBatteryBaseline(now){if(!this.state.batteryBaseline)this.state.batteryBaseline={at:now,healthPercent:100,source:'assumedNew',capacityKWh:null,referenceIds:[]};}
-    load(s,opts={}){this.state=validateState(s,opts);this.reconcileStoredHistory();this.ensureBatteryBaseline(Date.now());this.lastDrive=null;this.lastCharge=null;this.completedChargeID=null;this.parked=false;this.parkTransition=null;this.observed={};return this.view(Date.now());}
+    load(s,opts={}){const clean=validateState(s,opts),report=clean.loadReport??{quarantined:0,repaired:0,reasons:[]};this.state=clean;this.reconcileStoredHistory();this.ensureBatteryBaseline(Date.now());this.lastDrive=null;this.lastCharge=null;this.completedChargeID=null;this.parked=false;this.parkTransition=null;this.observed={};const v=this.view(Date.now());if(v&&typeof v==='object')v.loadReport=report;return v;}
     settings(v){
       const s={...this.state.settings,homeRegions:this.state.settings.homeRegions?.map(h=>({...h}))};
       for(const k of ['name','model'])if(k in v)s[k]=text(v[k],80);
@@ -582,6 +601,7 @@
         }
         const c=s.activeCharge;
         observeChargeWindow(c,g);
+        if(num(g.soc,0,100)&&num(c.startSOC,0,100)&&g.soc<c.startSOC){c.startSOCConflict??=c.startSOC;c.startSOC=g.soc;c.startSOCObserved=false;c.startSOCEstimated=true;c.socOrderRepaired=true;}
         if(g.addedKWh!=null&&c.lastAdded!=null&&g.addedKWh<c.lastAdded)c.partial=true;
         c.endSOC=num(g.soc,0,100)?g.soc:c.endSOC;c.lastAt=g.at;
         if(num(g.addedKWh,0,300)){c.lastAdded=g.addedKWh;c.vehicleReportedKWh=Math.max(c.vehicleReportedKWh??0,g.addedKWh);}

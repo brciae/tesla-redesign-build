@@ -18,11 +18,16 @@ for(const age of [0,15000,15001,60000,120000]) {
   for(const key of ['id','at','end','observedStartSOC','observedStartAddedKWh','observedStartTelemetryAt','cost','receiptText'])
     assert.deepEqual(restored.state.charges[0][key],e.state.charges[0][key],key);
   const again=new Engine(); assert.doesNotThrow(()=>again.load(JSON.parse(JSON.stringify(restored.state))));
-  const invalid=JSON.parse(saved); invalid.charges[0].observedStartTelemetryAt=t-120001;
-  assert.throws(()=>new Engine().load(invalid),/충전 관측 구간 오류/,'out-of-contract times must still fail');
-  const invalidEnd=JSON.parse(saved); invalidEnd.charges[0].observedEndTelemetryAt=t-120001;
-  assert.throws(()=>new Engine().load(invalidEnd),/충전 관측 종료 오류/);
-  const invalidSOC=JSON.parse(saved); invalidSOC.charges[0].observedStartSOC=101;
-  assert.throws(()=>new Engine().load(invalidSOC),/충전 관측 구간 오류/);
+  // v1.85: an out-of-contract row is quarantined unchanged; it never locks the other records.
+  const held=(state,reason)=>{const r=new Engine();const v=r.load(state);
+    assert.equal(r.state.trips[0].id,'historical-trip','history must stay loaded');
+    assert.equal(r.state.charges.length,0);assert.equal(r.state.quarantinedRecords.length,1);
+    assert.equal(r.state.quarantinedRecords[0].kind,'charges');assert.match(r.state.quarantinedRecords[0].reason,reason);
+    assert.equal(v.loadReport.quarantined,1);
+    const again=new Engine();again.load(JSON.parse(JSON.stringify(r.state)));
+    assert.equal(again.state.quarantinedRecords.length,1,'quarantine survives a save and reload');};
+  const invalid=JSON.parse(saved); invalid.charges[0].observedStartTelemetryAt=t-120001; held(invalid,/충전 관측 구간 오류/);
+  const invalidEnd=JSON.parse(saved); invalidEnd.charges[0].observedEndTelemetryAt=t-120001; held(invalidEnd,/충전 관측 종료 오류/);
+  const invalidSOC=JSON.parse(saved); invalidSOC.charges[0].observedStartSOC=101; held(invalidSOC,/충전 관측 구간 오류/);
 }
 console.log('PASS: archive-produced charge observation windows restart without dropping historical trips or receipt evidence');

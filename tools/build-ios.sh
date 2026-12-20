@@ -81,6 +81,7 @@ Xcode/TelemetryJournalTests
 node tools/gps-loss-tests.cjs
 node tools/charge-integrity-tests.cjs
 node tools/charge-restart-regression-tests.cjs
+node tools/record-load-lock-tests.cjs
 swiftc TeslaLocal.swiftpm/Sources/AppModule/RecordRecoverySafety.swift tools/record-recovery-tests.swift -o Xcode/RecordRecoveryTests
 Xcode/RecordRecoveryTests
 node tools/charge-cost-tests.cjs

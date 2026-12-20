@@ -11,8 +11,8 @@
    "CODE_SIGNING_ALLOWED": "NO",
    "TARGETED_DEVICE_FAMILY": "1,2",
    "GENERATE_INFOPLIST_FILE": "YES",
-   "MARKETING_VERSION": "1.84",
-   "CURRENT_PROJECT_VERSION": "184",
+   "MARKETING_VERSION": "1.85",
+   "CURRENT_PROJECT_VERSION": "185",
    "OTHER_LDFLAGS": "$(inherited) -ObjC"
   }
  },
@@ -73,6 +73,7 @@
     "../TeslaLocal.swiftpm/Sources/AppModule/FleetTelemetryStore.swift",
     "../TeslaLocal.swiftpm/Sources/AppModule/FleetTelemetryJournal.swift",
     "../TeslaLocal.swiftpm/Sources/AppModule/FleetArchiveClient.swift",
+    "../TeslaLocal.swiftpm/Sources/AppModule/NASConfigurationVault.swift",
     "../TeslaLocal.swiftpm/Sources/AppModule/FleetTelemetryView.swift",
     "../TeslaLocal.swiftpm/Sources/AppModule/FleetParkingAnalysis.swift",
     "../TeslaLocal.swiftpm/Sources/AppModule/FleetSupplement.swift",
