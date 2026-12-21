@@ -10,6 +10,9 @@ struct ReleaseNote: Identifiable {
 
 enum ReleaseNotes {
     static let all: [ReleaseNote] = [
+        ReleaseNote(version: "1.86 (186)", date: "2026-12-21", items: [
+            "격리·보정 안내가 실행할 때마다 반복되던 문제 수정: 불러온 직후 정리된 기록을 한 번 저장함"
+        ]),
         ReleaseNote(version: "1.85 (185)", date: "2026-12-21", items: [
             "충전 시작 직후 잔량이 1%만 내려가도 다음 실행에서 전체 기록이 잠기던 오류 수정",
             "형식이 맞지 않는 기록은 지우지 않고 따로 보관하고, 나머지 기록은 정상으로 불러옴",

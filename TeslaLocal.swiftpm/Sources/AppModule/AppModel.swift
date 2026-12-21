@@ -220,7 +220,7 @@ final class AppModel: ObservableObject {
         if FileManager.default.fileExists(atPath: recordFile.path) {
             let lockedReadable = ((try? FileManager.default.attributesOfItem(atPath: recordFile.path)[.protectionKey]) as? FileProtectionType) == .completeUntilFirstUserAuthentication
             if UIApplication.shared.isProtectedDataAvailable || lockedReadable {
-                do { try loadStoredRecords() }
+                do { if try loadStoredRecords() { saveRecordsWhenAvailable(force: true) } }
                 catch { recoveryLock = true; errorMessage = "저장 자료를 불러오지 못해 원본 보호 중. 초기화·복원 전 기록 메뉴에서 복구용 저장 원본 공유 필요. \(error.localizedDescription)" }
             } else {
                 protectedLoadPending = true; recoveryLock = true
@@ -664,8 +664,9 @@ final class AppModel: ObservableObject {
     private func loadProtectedRecordsIfNeeded() {
         guard protectedLoadPending, UIApplication.shared.isProtectedDataAvailable else { return }
         do {
-            try loadStoredRecords()
+            let changed = try loadStoredRecords()
             protectedLoadPending = false; recoveryLock = false; storageStatus = nil
+            if changed { saveRecordsWhenAvailable(force: true) }
             refresh(detailed: true, replacingHistory: true); resume()
         } catch {
             protectedLoadPending = false; recoveryLock = true
@@ -980,7 +981,9 @@ final class AppModel: ObservableObject {
     /// v1.85: a row that fails validation is repaired or quarantined by the engine (kept in the file,
     /// excluded from statistics) instead of locking every record. A failed snapshot is reported but
     /// no longer blocks loading, because loading never rewrites the original file by itself.
-    private func loadStoredRecords() throws {
+    /// Returns true when a row was repaired or quarantined, so the caller saves the corrected store
+    /// once and the same notice does not come back on every launch.
+    @discardableResult private func loadStoredRecords() throws -> Bool {
         var snapshotFailed = false
         do { try preserveRecordsBeforeRecovery() } catch { snapshotFailed = true }
         let view = try runtime.call("loadLive", ["state": decodeJSON(String(contentsOf: recordFile, encoding: .utf8)), "resume": true]) as? Object ?? [:]
@@ -991,6 +994,7 @@ final class AppModel: ObservableObject {
         if held > 0 { notes.append("형식이 맞지 않는 기록 \(held)건은 지우지 않고 따로 보관했으며 통계에서만 뺐습니다. 나머지 기록은 정상으로 불러왔습니다.") }
         if snapshotFailed, !notes.isEmpty { notes.append("불러오기 전 원본 사본은 만들지 못했습니다.") }
         if !notes.isEmpty { errorMessage = notes.joined(separator: " ") }
+        return held > 0 || repaired > 0
     }
     func exportRecoveryOriginal() {
         guard !demo else { errorMessage = "예시 자료는 복구용으로 내보내지 않음"; return }
