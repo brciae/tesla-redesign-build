@@ -142,6 +142,10 @@ codesign --verify --deep --strict --verbose=2 "$app_path"
 stage_dir="$(mktemp -d "$repo_root/Xcode/package.XXXXXX")"
 mkdir "$stage_dir/Payload"
 ditto "$app_path" "$stage_dir/Payload/YLCompanion.app"
+# v1.87: binary frameworks from Swift packages (SpotifyiOS) arrive read-only. Windows installers
+# extract that mode as a read-only file and then fail to re-sign it ("access denied"), so every
+# packaged file is made owner-writable before zipping.
+chmod -R u+w "$stage_dir/Payload"
 mkdir -p "$repo_root/Xcode/BuildOutput"
 app_version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app_path/Info.plist")
 app_build=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app_path/Info.plist")

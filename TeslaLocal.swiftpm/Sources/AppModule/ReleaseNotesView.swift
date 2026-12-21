@@ -10,6 +10,9 @@ struct ReleaseNote: Identifiable {
 
 enum ReleaseNotes {
     static let all: [ReleaseNote] = [
+        ReleaseNote(version: "1.87 (187)", date: "2026-12-21", items: [
+            "윈도우 설치 도구에서 Spotify 구성 파일이 읽기 전용으로 풀려 서명에 실패하던 IPA 패키징 수정"
+        ]),
         ReleaseNote(version: "1.86 (186)", date: "2026-12-21", items: [
             "격리·보정 안내가 실행할 때마다 반복되던 문제 수정: 불러온 직후 정리된 기록을 한 번 저장함"
         ]),
